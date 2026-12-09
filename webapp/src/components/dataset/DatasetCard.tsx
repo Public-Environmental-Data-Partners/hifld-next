@@ -61,7 +61,7 @@ export function DatasetCard({ dataset, collectionSlug }: DatasetCardProps) {
     >
       <Card className="cursor-pointer hover:bg-muted/50 transition-colors h-full gap-3">
         <CardHeader className="pb-1 min-w-0">
-          <CardTitle className="text-base font-mono break-words break-all hyphens-auto leading-snug mb-2">
+          <CardTitle className="text-base font-mono break-normal hyphens-none leading-snug mb-2">
             {dataset.name}
           </CardTitle>
           <p className="font-mono text-xs text-muted-foreground mb-2">{dataset.slug}</p>
@@ -71,7 +71,7 @@ export function DatasetCard({ dataset, collectionSlug }: DatasetCardProps) {
                 <Badge
                   key={`${tag.key}-${tag.value}`}
                   variant="outline"
-                  className="font-mono whitespace-normal break-words break-all hyphens-auto min-w-0 max-w-full overflow-visible leading-tight rounded-md"
+                  className="font-mono whitespace-normal break-normal hyphens-none min-w-0 max-w-full overflow-visible leading-tight rounded-md"
                 >
                   {tag.value}
                 </Badge>
