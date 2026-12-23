@@ -21,6 +21,7 @@ webappOrigins: []
 http: {allowedHosts: []}
 tokenSecret: {name: dataset-mcp-secrets, key: query-token-secret}
 clickhouse:
+  nodeSelector: {}
   enabled: true
   replicaCount: 1
   maxConcurrentQueries: 2
