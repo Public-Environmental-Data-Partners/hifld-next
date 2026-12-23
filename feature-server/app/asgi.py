@@ -27,14 +27,18 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from app.catalog.cache import managed_catalog_cache
 from app.catalog.fetcher import CatalogFetcher
 from app.catalog.registry import ApiSnapshot, SnapshotRegistry
 from app.catalog.repository import CatalogRepository
 from app.catalog.snapshot import project_resources
 from app.provider.duckdb_provider import DuckDBGeoParquetProvider
+from app.query import QueryExecutor, QueryLease, QueryOverloaded, QueryResponse
+from app.settings import QuerySettings
 from app.storage.registry import StorageRegistry
 
 registry = SnapshotRegistry()
+query_executor = QueryExecutor(QuerySettings().query_concurrency)
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 type ApiResult = tuple[dict[str, str], int, JsonValue | str | bytes]
@@ -136,12 +140,24 @@ def build_snapshot(
 
 
 async def _execute(request: Request, function: ApiHandler, *args: str) -> Response:
+    lease: QueryLease | None = None
     try:
         with registry.acquire() as snapshot:
             api_request = await APIRequest.from_starlette(request, snapshot.api.locales)
             loop = asyncio.get_running_loop()
             invoke = partial(_invoke_handler, function, snapshot.api, api_request, args)
-            headers, status, content = await loop.run_in_executor(None, invoke)
+            if function in (itemtypes_api.get_collection_items, itemtypes_api.get_collection_item):
+                try:
+                    lease = query_executor.acquire()
+                except QueryOverloaded:
+                    return JSONResponse(
+                        {"code": "ServerBusy", "description": "Feature query capacity is occupied"},
+                        status_code=503,
+                        headers={"Retry-After": "1"},
+                    )
+                headers, status, content = await lease.run(invoke)
+            else:
+                headers, status, content = await loop.run_in_executor(None, invoke)
             if isinstance(content, str) and "text/html" in headers.get("Content-Type", ""):
                 # pygeoapi's base template always renders Contact, even without email.
                 content = re.sub(
@@ -193,11 +209,17 @@ async def _execute(request: Request, function: ApiHandler, *args: str) -> Respon
             )
             response.headers.update(headers)
             response.headers["X-Catalog-Generation"] = snapshot.generation
+            if lease is not None:
+                response = QueryResponse(response, lease)
+                lease = None  # The response owns capacity until its body has been sent.
             return response
     except RuntimeError:
         return JSONResponse(
             {"code": "NotReady", "description": "Catalog is not ready"}, status_code=503
         )
+    finally:
+        if lease is not None:
+            lease.close()
 
 
 async def landing(request: Request) -> Response:
@@ -305,22 +327,25 @@ async def lifespan(application: Starlette):
             )
         )
 
-    fetcher = CatalogFetcher(
-        direct_catalog_url,
-        temporary_directory,
-        activate,
-        pointer_url=pointer_url,
-    )
-    await fetcher.refresh()
-    stop_event = asyncio.Event()
-    task = asyncio.create_task(fetcher.run(interval, stop_event))
-    try:
-        yield
-    finally:
-        stop_event.set()
-        await task
-        await fetcher.aclose()
-        registry.close()
+    with managed_catalog_cache(temporary_directory):
+        fetcher = CatalogFetcher(
+            direct_catalog_url,
+            temporary_directory,
+            activate,
+            pointer_url=pointer_url,
+        )
+        stop_event = asyncio.Event()
+        try:
+            await fetcher.refresh()
+            task = asyncio.create_task(fetcher.run(interval, stop_event))
+            try:
+                yield
+            finally:
+                stop_event.set()
+                await task
+        finally:
+            await fetcher.aclose()
+            registry.close()
 
 
 app = Starlette(

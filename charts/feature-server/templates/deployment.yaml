@@ -10,6 +10,9 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: {{ include "feature-server.name" . }}, app.kubernetes.io/instance: {{ .Release.Name }}}}
     spec:
       serviceAccountName: {{ include "feature-server.serviceAccountName" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
       automountServiceAccountToken: false
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -25,6 +28,9 @@ spec:
             - {name: FEATURE_SERVER_CATALOG_CACHE_DIRECTORY, value: {{ .Values.cache.directory | quote }}}
             - {name: FEATURE_SERVER_TEMP_DIRECTORY, value: {{ .Values.tmp.directory | quote }}}
             - {name: TMPDIR, value: {{ .Values.tmp.directory | quote }}}
+            - {name: FEATURE_SERVER_QUERY_CONCURRENCY, value: {{ .Values.query.concurrency | quote }}}
+            - {name: FEATURE_SERVER_QUERY_MEMORY_MIB, value: {{ .Values.query.memoryMiB | quote }}}
+            - {name: FEATURE_SERVER_QUERY_SPILL_MIB, value: {{ .Values.query.spillMiB | quote }}}
             {{- with .Values.env }}{{ toYaml . | nindent 12 }}{{- end }}
             {{- range .Values.secretEnv }}
             - name: {{ .name }}

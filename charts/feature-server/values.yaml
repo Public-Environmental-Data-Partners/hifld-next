@@ -35,15 +35,20 @@ env: []
 secretEnv: []
 
 resources:
-  requests: {cpu: 250m, memory: 512Mi}
-  limits: {cpu: "1", memory: 1Gi}
+  requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 1Gi}
+  limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 1Gi}
+
+query:
+  concurrency: 1
+  memoryMiB: 256
+  spillMiB: 256
 
 tmp:
   directory: /var/lib/feature-server/spill
-  sizeLimit: 1Gi
+  sizeLimit: 256Mi
 cache:
   directory: /var/lib/feature-server/cache
-  sizeLimit: 2Gi
+  sizeLimit: 256Mi
 
 securityContext:
   runAsNonRoot: true

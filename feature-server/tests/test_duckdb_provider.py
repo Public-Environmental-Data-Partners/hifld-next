@@ -72,10 +72,21 @@ def test_hits_and_item_queries_only_run_the_needed_geoparquet_scan(
     assert not any("SELECT count(*)" in statement for statement in statements)
 
 
+@pytest.mark.parametrize("memory_mib,spill_mib", [(256, 256), (128, 64)])
+@pytest.mark.parametrize("configure_temp", [True, False])
 def test_provider_bounds_duckdb_resources_and_uses_spill_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    memory_mib: int,
+    spill_mib: int,
+    configure_temp: bool,
 ) -> None:
-    monkeypatch.setenv("FEATURE_SERVER_TEMP_DIRECTORY", str(tmp_path))
+    if configure_temp:
+        monkeypatch.setenv("FEATURE_SERVER_TEMP_DIRECTORY", str(tmp_path))
+    else:
+        monkeypatch.delenv("FEATURE_SERVER_TEMP_DIRECTORY", raising=False)
+    monkeypatch.setenv("FEATURE_SERVER_QUERY_MEMORY_MIB", str(memory_mib))
+    monkeypatch.setenv("FEATURE_SERVER_QUERY_SPILL_MIB", str(spill_mib))
     provider = DuckDBGeoParquetProvider(
         {
             "name": "app.provider.duckdb_provider.DuckDBGeoParquetProvider",
@@ -94,9 +105,10 @@ def test_provider_bounds_duckdb_resources_and_uses_spill_directory(
 
     assert settings is not None
     assert settings[0] == 1
-    assert settings[1] == "512.0 MiB"
-    assert settings[2] == str(tmp_path)
-    assert settings[3] == "1.0 GiB"
+    assert settings[1] == f"{memory_mib}.0 MiB"
+    if configure_temp:
+        assert settings[2] == str(tmp_path)
+    assert settings[3] == f"{spill_mib}.0 MiB"
 
 
 def test_provider_uses_registry_resolved_public_gcs_storage() -> None:
