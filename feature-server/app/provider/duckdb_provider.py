@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from pygeoapi.provider.base import BaseProvider, ProviderItemNotFoundError, ProviderQueryError
 
 from app.provider.ids import FeatureId, FeatureIdError
+from app.settings import QuerySettings
 from app.storage.gcs import GCSStoragePolicy, GCSStoragePolicyError
 from app.storage.seaweedfs import SeaweedFSStoragePolicy, StoragePolicyError
 
@@ -153,11 +154,14 @@ class DuckDBGeoParquetProvider(BaseProvider):
                 connection.execute("SET extension_directory = ?", [extension_directory])
             connection.execute("LOAD spatial")
             connection.execute("SET threads = 1")
-            connection.execute("SET memory_limit = '512MiB'")
+            settings = QuerySettings()
+            connection.execute("SET memory_limit = ?", [f"{settings.query_memory_mib}MiB"])
             temp_directory = os.environ.get("FEATURE_SERVER_TEMP_DIRECTORY")
             if temp_directory:
                 connection.execute("SET temp_directory = ?", [temp_directory])
-                connection.execute("SET max_temp_directory_size = '1GiB'")
+            connection.execute(
+                "SET max_temp_directory_size = ?", [f"{settings.query_spill_mib}MiB"]
+            )
             if self._uses_s3:
                 endpoint = self._seaweed_endpoint
                 first = urlsplit(self._objects[0])
