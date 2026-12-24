@@ -46,6 +46,13 @@ prefix and is exposed on port 8000. Required settings are:
 local regression/reference tests, not as a serving fallback. `/healthz` is the
 Kubernetes and container health endpoint; MCP traffic is served at `/mcp`.
 
+MCP POST bodies are limited to 1 MiB before the transport parses JSON, including
+chunked requests. Configure `DATASET_MCP_MAX_REQUEST_BYTES` (Helm
+`http.maxRequestBytes`) to change the limit. Oversized requests return HTTP 413;
+MCP transport responses use `Cache-Control: no-store, no-transform`. This cap
+limits request buffering independently of query result and concurrency limits.
+Requests must use a non-null JSON-RPC ID; notifications omit the ID entirely.
+
 The first-party webapp keeps the MCP transport same-origin by default. Its
 server-only `DATASET_MCP_QUERY_API_URL` points to this internal service, while
 the optional server-only `DATASET_MCP_PUBLIC_ENDPOINT` overrides only the

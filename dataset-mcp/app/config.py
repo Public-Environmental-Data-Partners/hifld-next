@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     webapp_origins: Annotated[tuple[str, ...], NoDecode] = ()
     http_allowed_hosts: Annotated[tuple[str, ...], NoDecode] = ()
     max_concurrency: int = Field(default=8, ge=1, le=64)
+    max_request_bytes: int = Field(default=1024 * 1024, ge=1)
     catalog_storage_locations: Annotated[dict[str, BucketStorageConfig], NoDecode] = {}
 
     @field_validator("catalog_storage_locations", mode="before")

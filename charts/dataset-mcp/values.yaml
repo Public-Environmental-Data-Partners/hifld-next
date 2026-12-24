@@ -18,7 +18,7 @@ catalog:
 webapp: {baseUrl: "", namespace: "", selector: {app.kubernetes.io/name: webapp}, port: 80}
 publicOrigin: ""
 webappOrigins: []
-http: {allowedHosts: []}
+http: {allowedHosts: [], maxRequestBytes: 1048576}
 tokenSecret: {name: dataset-mcp-secrets, key: query-token-secret}
 clickhouse:
   nodeSelector: {}
