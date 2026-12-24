@@ -1,8 +1,9 @@
+import json
 from pathlib import Path
 
 import duckdb
 import pytest
-from pygeoapi.provider.base import ProviderItemNotFoundError
+from pygeoapi.provider.base import ProviderItemNotFoundError, ProviderQueryError
 
 from app.provider.duckdb_provider import DuckDBGeoParquetProvider
 
@@ -246,3 +247,116 @@ def test_queryables_use_catalog_dictionary_without_opening_data(tmp_path: Path) 
         }
     )
     assert provider.get_fields() == {"ID": {"type": "string"}}
+
+
+@pytest.mark.parametrize(
+    "object_key,checksum,advertise_id,has_id_column,expected_matches",
+    [
+        (
+            "hifld/hospitals-3/hospitals-3/v1.1.0/geoparquet/hospitals-3.parquet",
+            "1340e20f1921deb0c636901f74bd5faa6a1a2da872e22b4a74bf555286dc07e1",
+            True,
+            False,
+            1,
+        ),
+        (
+            "hifld/hospitals-3/hospitals-3/v1.0.0/geoparquet/hospitals-3.parquet",
+            "a" * 64,
+            True,
+            True,
+            0,
+        ),
+        (
+            "hifld/hospitals-3/hospitals-3/v1.1.0/geoparquet/hospitals-3.parquet",
+            "1340e20f1921deb0c636901f74bd5faa6a1a2da872e22b4a74bf555286dc07e1",
+            True,
+            True,
+            0,
+        ),
+        (
+            "other.parquet",
+            "1340e20f1921deb0c636901f74bd5faa6a1a2da872e22b4a74bf555286dc07e1",
+            True,
+            False,
+            None,
+        ),
+        (
+            "hifld/hospitals-3/hospitals-3/v1.1.0/geoparquet/hospitals-3.parquet",
+            "a" * 64,
+            True,
+            False,
+            None,
+        ),
+        (
+            "hifld/hospitals-3/hospitals-3/v1.1.0/geoparquet/hospitals-3.parquet",
+            "1340e20f1921deb0c636901f74bd5faa6a1a2da872e22b4a74bf555286dc07e1",
+            False,
+            False,
+            None,
+        ),
+    ],
+)
+def test_historical_hospital_id_filter_preserves_fields_values_and_feature_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    object_key: str,
+    checksum: str,
+    advertise_id: bool,
+    has_id_column: bool,
+    expected_matches: int | None,
+) -> None:
+    path = tmp_path / "hospital.parquet"
+    with duckdb.connect() as connection:
+        connection.execute("LOAD spatial")
+        extra_id = ", 'different' AS ID" if has_id_column else ""
+        connection.execute(
+            "COPY (SELECT '0001336420' AS source_ID, 8237 AS OBJECTID, "
+            f"ST_AsWKB(ST_Point(0, 0)) AS geometry{extra_id}) TO ? (FORMAT PARQUET)",
+            [str(path)],
+        )
+    fields = {"OBJECTID": {"type": "integer"}}
+    if advertise_id:
+        fields["ID"] = {"type": "string"}
+    provider = DuckDBGeoParquetProvider(
+        {
+            "name": "app.provider.duckdb_provider.DuckDBGeoParquetProvider",
+            "type": "feature",
+            "data": str(path),
+            "asset_key": "geoparquet-10a626eee8da",
+            "asset_checksum": checksum,
+            "objects_json": json.dumps([object_key]),
+            "source_uris_json": json.dumps([str(path)]),
+            "feature_id_column": "OBJECTID",
+            "fields_json": json.dumps(fields),
+        }
+    )
+    assert provider.get_fields() == fields
+    before = provider.query()
+    statements: list[str] = []
+    original_connection = provider._connection
+    monkeypatch.setattr(
+        provider,
+        "_connection",
+        lambda: _RecordingConnection(original_connection(), statements),
+    )
+    if expected_matches is None:
+        with pytest.raises(ProviderQueryError, match="unknown property filter"):
+            provider.query(properties=[("ID", "0001336420")])
+        return
+    filtered = provider.query(properties=[("ID", "0001336420")])
+    assert filtered["numberMatched"] == expected_matches
+    # A normal page already uses description, count, and page scans; binding adds none.
+    assert len(statements) == 3
+    if expected_matches == 0:
+        return
+    assert filtered == before
+    feature = filtered["features"][0]
+    assert feature["id"] == "8237"
+    assert feature["properties"] == {"source_ID": "0001336420", "OBJECTID": 8237}
+    assert provider.get("8237") == feature
+    assert provider.query(properties=[("ID", "1336420")])["numberMatched"] == 0
+    assert provider.query(properties=[("ID", "123")])["numberMatched"] == 0
+    hits = provider.query(resulttype="hits", properties=[("ID", "0001336420")])
+    assert hits["numberMatched"] == 1
+    assert hits["features"] == []
+    assert provider.get_fields() == fields
