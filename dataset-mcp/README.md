@@ -102,6 +102,29 @@ when needed, `storage.allowedPorts`) for the object-store network ranges; use
 `networkPolicy.extraEgress` for an in-cluster S3-compatible endpoint. Do not
 allow arbitrary egress or pass storage URLs through tool arguments.
 
+## Query citations and replay
+
+Row reads, SQL results, and subsequent pages include a `citation` block. It
+records retrieval time, exact source references, selected asset URLs and STAC
+checksums, media types, metadata links, source providers/agency, license notices,
+and available quality results. Missing information stays null. Quality counts
+refer to the complete dataset file version; a selected asset may cover only one
+partition of that version.
+
+The token-free `replay` recipe contains `query_parquet` arguments and the page
+offset. Run that tool again; for a later page, use its new token with
+`get_query_page`. The query API currently executes through ClickHouse, but the
+recipe SQL is the public HIFLD SQL interface, not a standalone database script.
+Archive the recipe and source checksums instead of an expiring token. A query
+without deterministic ordering may return different page membership on replay.
+The recipe includes caller-provided SQL, so redact sensitive literals before
+sharing it. The server does not save citation/query history.
+
+Known failed source quality checks and invalid geometries also appear in query
+warnings. Adding citations does not repair source data or establish its currency
+or reuse rights. The configured result-size budget includes citation metadata;
+if no row fits with metadata, select fewer columns.
+
 ## Interactive query maps
 
 Regular discovery, metadata, row, and query tools return text and structured

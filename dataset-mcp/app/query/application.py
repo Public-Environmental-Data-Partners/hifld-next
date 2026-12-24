@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import re
 import secrets
 from collections.abc import Mapping, Sequence
@@ -242,6 +243,8 @@ class QueryApplicationService:
         sources: Sequence[ExecutionSource] = (),
         geometry_column: str | None = None,
         result_crs: str | None = None,
+        canonical_sql: str,
+        working_crs: str | None = None,
     ) -> JSONMapping:
         parsed = page
         result_status = (
@@ -277,6 +280,54 @@ class QueryApplicationService:
                 "result_status": result_status,
             }
         ).root
+        source_citations: list[JsonValue] = []
+        warnings: list[JsonValue] = list(parsed.warnings)
+        for source in sources:
+            metadata = source.resolved.citation
+            source_citations.append(
+                {
+                    "source": source.resolved.source.model_dump(mode="json"),
+                    "metadata": metadata.model_dump(mode="json") if metadata is not None else None,
+                }
+            )
+            if metadata is not None and metadata.quality is not None:
+                quality = metadata.quality
+                if quality.passed is False:
+                    warnings.append(f"source_quality_check_failed:{source.resolved.source.alias}")
+                if quality.invalid_geometry_count:
+                    warnings.append(
+                        f"source_invalid_geometries:{source.resolved.source.alias}:"
+                        f"{quality.invalid_geometry_count}"
+                    )
+        payload["warnings"] = warnings
+        payload["citation"] = {
+            "retrieved_at": datetime.now(tz=UTC).isoformat(),
+            "sources": source_citations,
+            "replay": {
+                "tool": "query_parquet",
+                "arguments": {
+                    "sources": [
+                        source.resolved.source.model_dump(mode="json") for source in sources
+                    ],
+                    "sql": canonical_sql,
+                    "limit": limit,
+                    "geometry_column": geometry_column,
+                    "result_crs": working_crs,
+                },
+                "offset": parsed.offset,
+                "instructions": (
+                    "Call query_parquet with these arguments. For a nonzero offset, call "
+                    "get_query_page using its fresh token, this offset and page_size=limit. "
+                    "SQL uses the HIFLD query API, currently executed by ClickHouse; it is "
+                    "not a standalone DuckDB or ClickHouse script. Preserve the asset URLs "
+                    "and checksums for source verification. Each source covers its selected "
+                    "asset, not necessarily every partition in the dataset file version. "
+                    "Quality counts describe the entire dataset file version. "
+                    "Without deterministic order, "
+                    "row ordering and page membership may differ on replay."
+                ),
+            },
+        }
         if parsed.next_offset is not None:
             payload["next_offset"] = parsed.next_offset
         if query_token is not None:
@@ -291,7 +342,45 @@ class QueryApplicationService:
         )
         if map_configuration is not None:
             payload["map_configuration"] = map_configuration
-        return _JsonMapping.model_validate(payload).root
+        return self._bounded_page_payload(payload)
+
+    def _bounded_page_payload(self, payload: dict[str, JsonValue]) -> JSONMapping:
+        def size(value: JsonValue) -> int:
+            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+        budget = self._query_service.max_result_bytes
+        encoded_size = size(payload)
+        if encoded_size <= budget:
+            return payload
+        rows = payload["rows"]
+        assert isinstance(rows, list)
+        payload["response_truncated"] = True
+        payload["has_more"] = True
+        warnings = payload["warnings"]
+        assert isinstance(warnings, list)
+        if "response_size_limit_reached" not in warnings:
+            warnings.append("response_size_limit_reached")
+        offset = payload["offset"]
+        assert isinstance(offset, int)
+        payload["returned_count"] = len(rows)
+        payload["next_offset"] = offset + len(rows)
+        encoded_size = size(payload)
+        while rows and encoded_size > budget:
+            row = rows.pop()
+            encoded_size -= size(row) + (1 if rows else 0)
+        if not rows:
+            raise AppError(
+                ErrorCode.QUERY_RESULT_TOO_WIDE,
+                "The page cannot fit a row with its metadata; select fewer columns",
+            )
+        payload["returned_count"] = len(rows)
+        payload["next_offset"] = offset + len(rows)
+        payload["result_status"] = "rows_returned"
+        if size(payload) > budget:
+            raise AppError(
+                ErrorCode.QUERY_RESULT_TOO_WIDE, "Query metadata exceeds the response budget"
+            )
+        return payload
 
     @staticmethod
     def _resolve_map_columns(
@@ -412,6 +501,7 @@ class QueryApplicationService:
             sources=sources,
             geometry_column=resolved_geometry,
             result_crs=resolved_crs,
+            canonical_sql=validated.canonical_sql,
         )
 
     async def query(
@@ -480,6 +570,8 @@ class QueryApplicationService:
             sources=execution_sources,
             geometry_column=resolved_geometry,
             result_crs=resolved_crs,
+            canonical_sql=validated.canonical_sql,
+            working_crs=working_crs,
         )
 
     async def page(self, token: str, offset: int, limit: int) -> JSONMapping:
@@ -498,6 +590,11 @@ class QueryApplicationService:
             limit=limit,
             query_token=token,
             query_id=payload.query_id,
+            sources=sources,
+            geometry_column=payload.geometry_column,
+            result_crs=payload.result_crs,
+            canonical_sql=validated.canonical_sql,
+            working_crs=payload.working_crs,
         )
 
     async def map_configuration(self, token: str) -> JSONMapping:

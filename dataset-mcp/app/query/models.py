@@ -5,7 +5,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.catalog.models import BucketStorageConfig, QuerySourceRef
+from app.catalog.models import (
+    BucketStorageConfig,
+    QuerySourceRef,
+    StacLink,
+    StacProvider,
+    StacQuality,
+)
 
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -37,6 +43,20 @@ class QueryPageRequest(QueryModel):
     page_size: int = Field(default=100, ge=1)
 
 
+class SourceCitation(QueryModel):
+    title: str | None
+    license: str | None
+    agency: str | None
+    providers: tuple[StacProvider, ...] = ()
+    metadata_url: str | None
+    source_links: tuple[StacLink, ...] = ()
+    asset_url: str
+    asset_media_type: str
+    asset_checksum: str | None
+    quality: StacQuality | None = None
+    quality_scope: str = "dataset_file_version"
+
+
 class ResolvedSource(QueryModel):
     source: QuerySourceRef
     version: str
@@ -46,6 +66,7 @@ class ResolvedSource(QueryModel):
     object_uris: tuple[str, ...] = Field(min_length=1)
     bbox: tuple[float, float, float, float] | None = None
     crs: str | None = None
+    citation: SourceCitation | None = None
 
 
 class ColumnResult(QueryModel):

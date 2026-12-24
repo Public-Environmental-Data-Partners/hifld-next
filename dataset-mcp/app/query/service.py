@@ -96,6 +96,10 @@ class QueryService:
         self._max_result_bytes = max_result_bytes
         self._max_cell_bytes = max_cell_bytes
 
+    @property
+    def max_result_bytes(self) -> int:
+        return self._max_result_bytes
+
     @staticmethod
     def _worker_source(source: ExecutionSource) -> WorkerSourceSpec:
         return worker_source(source)

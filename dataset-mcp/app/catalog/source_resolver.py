@@ -5,7 +5,7 @@ from urllib.parse import unquote, urlsplit
 
 from app.catalog.client import CatalogClient, CatalogClientError
 from app.catalog.models import BucketStorageConfig, QuerySourceRef, StacVersionCollection
-from app.query.models import ResolvedSource
+from app.query.models import ResolvedSource, SourceCitation
 
 
 class SourceResolver:
@@ -62,6 +62,24 @@ class SourceResolver:
             object_uris=(f"{scheme}://{storage_config.bucket}/{object_key}",),
             bbox=bbox,
             crs=response.native_crs,
+            citation=SourceCitation(
+                title=response.title,
+                license=response.license,
+                agency=response.agency,
+                providers=tuple(response.providers),
+                metadata_url=next(
+                    (link.href for link in response.links if link.rel == "self"), None
+                ),
+                source_links=tuple(
+                    link
+                    for link in response.links
+                    if link.rel in {"via", "derived_from", "license"}
+                ),
+                asset_url=asset.href,
+                asset_media_type=asset.type,
+                asset_checksum=asset.file_checksum,
+                quality=response.quality,
+            ),
         )
 
 
