@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.argument_diagnostics import ArgumentIngressDiagnostics
 from app.catalog.client import catalog_request_scope
 from app.http.disconnect import serve_connected_tile
+from app.http.mcp_ingress import DEFAULT_MAX_REQUEST_BYTES, McpIngress
 from app.http.queries import QueryHttpService, create_query_router
 from app.http.tiles import TileService, create_tile_router
 from app.mcp_server import AppDependencies, UIResourceConfig, create_mcp_server
@@ -184,6 +185,7 @@ def create_http_app(
     resource_config: UIResourceConfig | None = None,
     assets_directory: Path | None = None,
     max_concurrency: int = 8,
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
 ) -> FastAPI:
     """Create a single lifespan for stateless MCP and sibling HTTP routes."""
     if max_concurrency < 1:
@@ -226,6 +228,7 @@ def create_http_app(
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(McpPathCanonicalizer)
     app.add_middleware(AssetHeadersMiddleware)
+    app.add_middleware(McpIngress, maximum_bytes=max_request_bytes)
     # Cancel the whole response-wrapper task on disconnect. Putting the limiter
     # inside BaseHTTPMiddleware makes intentional cancellation look like a
     # missing response to that middleware.

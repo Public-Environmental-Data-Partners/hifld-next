@@ -364,6 +364,8 @@ async def generate_mvt_tile_url(
         "expires_at": expires_at,
     }
     payload["result_status"] = _result_status(result.structured_content)
+    if "citation" in result.structured_content:
+        payload["citation"] = result.structured_content["citation"]
     for field in ("tile_url", "source_layer", "geometry_column", "result_crs"):
         value = configuration.get(field)
         if not isinstance(value, str) or not value:
@@ -553,11 +555,15 @@ async def _query_map_from_definition(
         }
         result_status = _result_status(query_result.structured_content)
         presented_layer["result_status"] = result_status
-        presented_layer["preview"] = {
+        preview: dict[str, JSONValue] = {
             "rows": query_result.structured_content.get("rows", []),
             "limit": 1,
             "warnings": query_result.structured_content.get("warnings", []),
         }
+        citation = query_result.structured_content.get("citation")
+        if citation is not None:
+            preview["citation"] = citation
+        presented_layer["preview"] = preview
         if result_status == "empty_result":
             empty_layer_names.append(layer.layer_name)
         columns, column_types = _result_columns(query_result.structured_content.get("columns"))

@@ -385,6 +385,12 @@ class StacQuality(CatalogModel):
     columns_hash: str | None = None
 
 
+class StacProvider(CatalogModel):
+    name: str
+    roles: list[str] = []
+    url: str | None = None
+
+
 class StacVersionCollection(CatalogModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -394,6 +400,8 @@ class StacVersionCollection(CatalogModel):
     title: str | None = None
     description: str
     license: str
+    providers: list[StacProvider] = []
+    agency: str | None = Field(default=None, alias="hifld:agency")
     links: list[StacLink]
     extent: StacExtent
     assets: dict[str, StacAsset]

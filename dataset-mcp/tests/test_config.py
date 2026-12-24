@@ -10,6 +10,7 @@ def test_settings_require_catalog_and_token_secret() -> None:
     assert str(settings.catalog_base_url) == "http://webapp:3000/"
     assert settings.query_default_limit == 100
     assert settings.query_max_limit == 1_000
+    assert settings.max_request_bytes == 1024 * 1024
     assert settings.tile_timeout_seconds == 60
     assert settings.query_timeout_seconds == 60
     assert settings.tile_cache_max_bytes == 256 * 1024 * 1024
@@ -78,4 +79,14 @@ def test_settings_reject_unsafe_http_allowed_hosts(host: str) -> None:
             catalog_base_url="http://webapp:3000",
             query_token_secret="x" * 32,
             http_allowed_hosts=host,
+        )
+
+
+@pytest.mark.parametrize("maximum", [0, -1])
+def test_settings_reject_nonpositive_request_limit(maximum: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            catalog_base_url="http://webapp:3000",
+            query_token_secret="x" * 32,
+            max_request_bytes=maximum,
         )

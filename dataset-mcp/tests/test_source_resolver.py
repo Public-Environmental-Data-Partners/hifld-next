@@ -200,3 +200,22 @@ async def test_gcs_custom_public_root_resolves_same_physical_bucket(public_root:
     ):
         with pytest.raises(CatalogClientError, match="source_location_invalid"):
             await SourceResolver(FakeCatalog(response(href=href)), {"local": config}).resolve(ref())
+
+
+@pytest.mark.asyncio
+async def test_resolver_retains_selected_asset_and_version_provenance() -> None:
+    values = response().model_dump(by_alias=True)
+    values.update(
+        title="Roads",
+        links=[{"rel": "self", "href": "https://example.test/v1.0.0/collection.json"}],
+    )
+    collection = StacVersionCollection.model_validate(values)
+    resolved = await SourceResolver(FakeCatalog(collection), locations()).resolve(ref())
+    citation = resolved.citation
+    assert citation is not None
+    assert citation.title == "Roads"
+    assert citation.license == "other"
+    assert citation.agency is None
+    assert citation.metadata_url == "https://example.test/v1.0.0/collection.json"
+    assert citation.asset_url.endswith("/v1.0.0/geoparquet/roads.parquet")
+    assert citation.asset_checksum == "1220abc"

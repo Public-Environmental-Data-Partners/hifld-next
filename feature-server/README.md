@@ -4,7 +4,13 @@ This service exposes catalog-approved spatial GeoParquet through OGC API - Featu
 It reads `_catalog/catalog.sqlite` as a publisher-owned, immutable snapshot and never
 accepts client-supplied storage paths or SQL.
 
-Feature queryables come from the catalog's source dictionary. Reads support
+Feature queryables come from the catalog's version-specific column dictionary.
+The publisher must describe the final GeoParquet column names and types, including
+conversion renames, rather than copying a source-format dictionary. Queryables
+never open remote data files. Correct schema metadata through a new immutable
+catalog release; do not rewrite old data objects or rename fields at request time.
+
+Reads support
 offset/limit pagination, CRS84 bounding boxes, scalar property equality filters,
 and native or revision-bound generated feature IDs. CQL expressions are not
 implemented and must be rejected, not silently treated as unfiltered requests.

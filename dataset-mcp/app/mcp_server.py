@@ -144,7 +144,16 @@ def create_mcp_server(
     FastMCP 3.x configures stateless Streamable HTTP on ``http_app`` rather
     than the constructor; ``http_app.py`` supplies that setting.
     """
-    mcp = FastMCP("HIFLD Dataset Explorer")
+    mcp = FastMCP(
+        "HIFLD Dataset Explorer",
+        instructions=(
+            "Cite data query results using the returned citation block: dataset/file version, "
+            "source metadata and asset URLs, retrieval time, checksum, and source/license notices. "
+            "Preserve the token-free replay recipe for reproducibility. Query tokens expire. "
+            "Unknown agency/license metadata is not permission to invent attribution or rights. "
+            "Report source quality warnings and distinguish raw source values from validated facts."
+        ),
+    )
     mcp.add_middleware(ArgumentToolDiagnostics())
     query_map_app = _app_config(visibility=["model"])
     query_map_refresh_app = _app_config(visibility=["app"])

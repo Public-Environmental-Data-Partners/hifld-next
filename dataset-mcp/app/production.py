@@ -94,4 +94,5 @@ def create_production_app(
             worker_asset_origin=public_origin or "self",
         ),
         max_concurrency=configured.max_concurrency,
+        max_request_bytes=configured.max_request_bytes,
     )

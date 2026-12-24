@@ -3,10 +3,10 @@ import json
 import pytest
 
 from app.catalog.client import CatalogClientError
-from app.catalog.models import BucketStorageConfig, QuerySourceRef
+from app.catalog.models import BucketStorageConfig, QuerySourceRef, StacQuality
 from app.errors import AppError, ErrorCode
 from app.query.application import QueryApplicationService
-from app.query.models import JsonValue, ResolvedSource
+from app.query.models import JsonValue, ResolvedSource, SourceCitation
 from app.query.service import QueryService
 from app.query.tile_cache import TileCache
 from app.query.token_codec import QueryTokenCodec
@@ -226,12 +226,13 @@ def _service(
     executor: Executor,
     *,
     tile_cache: TileCache | None = None,
+    max_result_bytes: int = 4 * 1024 * 1024,
 ) -> QueryApplicationService:
     storage = StorageResolver()
     return QueryApplicationService(
         source_resolver=resolver,
         storage_resolver=storage,
-        query_service=QueryService(executor, timeout_seconds=5),
+        query_service=QueryService(executor, timeout_seconds=5, max_result_bytes=max_result_bytes),
         worker_executor=executor,
         token_codec=QueryTokenCodec(b"a-production-test-secret-at-least-32-bytes"),
         token_ttl_seconds=7_200,
@@ -664,3 +665,104 @@ async def test_render_tile_revalidates_sources_before_a_cache_hit() -> None:
         await service.render_tile(token, 0, 0, 0, timeout_seconds=5)
     assert caught.value.code is ErrorCode.SOURCE_CHANGED
     assert len([call for call in executor.calls if isinstance(call, WorkerTileQuery)]) == 1
+
+
+@pytest.mark.asyncio
+async def test_query_read_and_page_return_token_free_replay_citations() -> None:
+    service = _service(Resolver(), Executor())
+    first = await service.query([_source()], "SELECT id FROM roads ORDER BY id", 1, None, None)
+    read = await service.read_rows(_source(), ("id",), 1, 1)
+    paged = await service.page(str(first["query_token"]), 1, 1)
+    for result in (first, read, paged):
+        citation = result["citation"]
+        assert isinstance(citation, dict)
+        assert citation["retrieved_at"]
+        assert isinstance(citation["sources"], list)
+        assert citation["sources"][0]["source"]["alias"] == "roads"
+        assert citation["sources"][0]["metadata"] is None
+        replay = citation["replay"]
+        assert replay["tool"] == "query_parquet"
+        assert replay["arguments"]["sources"] == [_source()]
+        assert "query_token" not in json.dumps(citation)
+    assert first["citation"]["replay"]["offset"] == 0
+    assert paged["citation"]["replay"]["offset"] == 1
+    assert read["citation"]["replay"]["arguments"]["sql"] == 'SELECT "id" FROM "roads"'
+
+
+@pytest.mark.asyncio
+async def test_citation_keeps_each_alias_quality_and_budgeted_pagination() -> None:
+    class QualityResolver(Resolver):
+        async def resolve(self, ref: QuerySourceRef) -> ResolvedSource:
+            source = await super().resolve(ref)
+            return source.model_copy(
+                update={
+                    "citation": SourceCitation(
+                        title="Known invalid territory polygons",
+                        license="other",
+                        agency=None,
+                        metadata_url=None,
+                        asset_url="https://example.test/polygons.parquet",
+                        asset_media_type="application/vnd.apache.parquet",
+                        asset_checksum=None,
+                        quality=StacQuality(passed=False, invalid_geometry_count=254),
+                    )
+                }
+            )
+
+    class LargeExecutor(Executor):
+        async def execute(self, request, *, timeout_seconds=None):
+            result = await super().execute(request, timeout_seconds=timeout_seconds)
+            assert isinstance(result, WorkerPage)
+            return WorkerPage(
+                columns=(("label", "VARCHAR", False),),
+                rows=tuple({"label": "x" * 2000} for _ in range(3)),
+                offset=0,
+                returned_count=3,
+                has_more=False,
+                next_offset=None,
+                elapsed_ms=1,
+                bytes_read=0,
+                files_read=1,
+                deterministic_order=True,
+            )
+
+    service = _service(QualityResolver(), LargeExecutor(), max_result_bytes=7000)
+    result = await service.query(
+        [_source("first"), _source("second")], "SELECT * FROM first", 3, None, None
+    )
+    assert len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()) <= 7000
+    assert result["response_truncated"] is True
+    assert result["has_more"] is True
+    assert 0 < result["returned_count"] < 3
+    assert result["next_offset"] == result["returned_count"]
+    assert "source_quality_check_failed:first" in result["warnings"]
+    assert "source_invalid_geometries:second:254" in result["warnings"]
+    assert [item["source"]["alias"] for item in result["citation"]["sources"]] == [
+        "first",
+        "second",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_citation_budget_rejects_page_that_cannot_fit_one_row() -> None:
+    class WideExecutor(Executor):
+        async def execute(self, request, *, timeout_seconds=None):
+            result = await super().execute(request, timeout_seconds=timeout_seconds)
+            assert isinstance(result, WorkerPage)
+            return WorkerPage(
+                columns=(("label", "VARCHAR", False),),
+                rows=({"label": "x" * 4000},),
+                offset=0,
+                returned_count=1,
+                has_more=False,
+                next_offset=None,
+                elapsed_ms=1,
+                bytes_read=0,
+                files_read=1,
+                deterministic_order=True,
+            )
+
+    service = _service(Resolver(), WideExecutor(), max_result_bytes=3000)
+    with pytest.raises(AppError) as error:
+        await service.query([_source()], "SELECT * FROM roads", 1, None, None)
+    assert error.value.code == ErrorCode.QUERY_RESULT_TOO_WIDE

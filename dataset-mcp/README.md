@@ -46,6 +46,13 @@ prefix and is exposed on port 8000. Required settings are:
 local regression/reference tests, not as a serving fallback. `/healthz` is the
 Kubernetes and container health endpoint; MCP traffic is served at `/mcp`.
 
+MCP POST bodies are limited to 1 MiB before the transport parses JSON, including
+chunked requests. Configure `DATASET_MCP_MAX_REQUEST_BYTES` (Helm
+`http.maxRequestBytes`) to change the limit. Oversized requests return HTTP 413;
+MCP transport responses use `Cache-Control: no-store, no-transform`. This cap
+limits request buffering independently of query result and concurrency limits.
+Requests must use a non-null JSON-RPC ID; notifications omit the ID entirely.
+
 The first-party webapp keeps the MCP transport same-origin by default. Its
 server-only `DATASET_MCP_QUERY_API_URL` points to this internal service, while
 the optional server-only `DATASET_MCP_PUBLIC_ENDPOINT` overrides only the
@@ -94,6 +101,29 @@ The Helm chart reads the catalog URL from `catalog.baseUrl`, references
 when needed, `storage.allowedPorts`) for the object-store network ranges; use
 `networkPolicy.extraEgress` for an in-cluster S3-compatible endpoint. Do not
 allow arbitrary egress or pass storage URLs through tool arguments.
+
+## Query citations and replay
+
+Row reads, SQL results, and subsequent pages include a `citation` block. It
+records retrieval time, exact source references, selected asset URLs and STAC
+checksums, media types, metadata links, source providers/agency, license notices,
+and available quality results. Missing information stays null. Quality counts
+refer to the complete dataset file version; a selected asset may cover only one
+partition of that version.
+
+The token-free `replay` recipe contains `query_parquet` arguments and the page
+offset. Run that tool again; for a later page, use its new token with
+`get_query_page`. The query API currently executes through ClickHouse, but the
+recipe SQL is the public HIFLD SQL interface, not a standalone database script.
+Archive the recipe and source checksums instead of an expiring token. A query
+without deterministic ordering may return different page membership on replay.
+The recipe includes caller-provided SQL, so redact sensitive literals before
+sharing it. The server does not save citation/query history.
+
+Known failed source quality checks and invalid geometries also appear in query
+warnings. Adding citations does not repair source data or establish its currency
+or reuse rights. The configured result-size budget includes citation metadata;
+if no row fits with metadata, select fewer columns.
 
 ## Interactive query maps
 
