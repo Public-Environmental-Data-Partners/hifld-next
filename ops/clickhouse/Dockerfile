@@ -2,9 +2,12 @@ FROM clickhouse/clickhouse-server:26.8.3.105
 
 USER root
 
-RUN apt-get update \
-    && apt-get install --only-upgrade --no-install-recommends -y openssl libssl3 \
+RUN clickhouse_version="$(clickhouse-server --version)" \
+    && apt-mark hold clickhouse-client clickhouse-common-static clickhouse-server \
+    && apt-get update \
+    && apt-get upgrade --no-install-recommends -y \
     && apt-get install --no-install-recommends -y python3 python3-venv \
+    && test "$(clickhouse-server --version)" = "$clickhouse_version" \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/hifld-udf-requirements.txt
