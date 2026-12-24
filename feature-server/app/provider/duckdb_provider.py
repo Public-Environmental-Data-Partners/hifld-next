@@ -27,6 +27,15 @@ _row_number = TypeAdapter(int)
 _property_values = TypeAdapter(list[tuple[str, str]])
 _catalog_fields = TypeAdapter(dict[str, dict[str, str]])
 
+# This immutable historical asset stores the advertised ID attribute as source_ID.
+# Bind only filters: its response properties and native OBJECTID remain unchanged.
+_FILTER_COLUMN_BINDINGS: dict[tuple[tuple[str, ...], str], dict[str, str]] = {
+    (
+        ("hifld/hospitals-3/hospitals-3/v1.1.0/geoparquet/hospitals-3.parquet",),
+        "1340e20f1921deb0c636901f74bd5faa6a1a2da872e22b4a74bf555286dc07e1",
+    ): {"ID": "source_ID"},
+}
+
 
 def _quote(value: str) -> str:
     if _IDENTIFIER.fullmatch(value) is None:
@@ -103,6 +112,12 @@ class DuckDBGeoParquetProvider(BaseProvider):
                 self._fields = _catalog_fields.validate_json(fields_json, strict=True)
             except ValidationError as error:
                 raise ValueError("catalog field metadata is invalid") from error
+        bindings = _FILTER_COLUMN_BINDINGS.get((self._logical_objects, self._checksum), {})
+        self._filter_columns = {
+            name: column
+            for name, column in bindings.items()
+            if self._fields is not None and name in self._fields
+        }
         if self._uses_gcs:
             self._objects = tuple(_gcs_https(object_uri) for object_uri in source_uris)
         elif self._uses_s3:
@@ -216,9 +231,10 @@ class DuckDBGeoParquetProvider(BaseProvider):
                 )
                 params.extend([*bbox, self._storage_crs])
             for name, value in properties:
-                if name not in columns:
+                column = name if name in columns else self._filter_columns.get(name, name)
+                if column not in columns:
                     raise ProviderQueryError("unknown property filter")
-                clauses.append(f"{_quote(name)} = ?")
+                clauses.append(f"{_quote(column)} = ?")
                 params.append(value)
             if identifier is not None:
                 if physical:
